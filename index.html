@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f4f5f2">
+<meta name="robots" content="noindex">
+<title>Vueltas</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2315181a'/%3E%3Cpath d='M9 22V13a7 5 0 0 1 14 0v9' fill='none' stroke='%23fff' stroke-width='4'/%3E%3C/svg%3E">
+<style>
+  :root { --fondo:#f4f5f2; --tinta:#15181a; --gris:#5b6265; --linea:#d5d9d4; --bien:#14804a; --medio:#b86a00; --mal:#c8281e; }
+  * { box-sizing:border-box; margin:0; }
+  body { background:var(--fondo); color:var(--tinta); font:18px/1.45 system-ui,sans-serif; }
+  main { max-width:520px; margin:0 auto; padding:24px 20px 48px; }
+  h1 { font-size:28px; line-height:1.15; letter-spacing:-.02em; margin-bottom:12px; text-wrap:balance; }
+  h2 { font-size:20px; margin:36px 0 10px; }
+  p + p { margin-top:10px; }
+  .gris { color:var(--gris); font-size:16px; }
+  .num { font-variant-numeric:tabular-nums; }
+  .grande { font-size:64px; font-weight:700; line-height:1; letter-spacing:-.03em; }
+  button { font:inherit; font-weight:600; color:var(--tinta); background:none; border:2px solid var(--linea); border-radius:12px; padding:13px 18px; min-height:52px; width:100%; margin-top:12px; }
+  button.ppal { background:var(--tinta); border-color:var(--tinta); color:#fff; font-size:22px; min-height:76px; margin-top:24px; }
+  button.curva { background:var(--mal); border-color:var(--mal); }
+  button.texto { border:0; color:var(--gris); }
+  button:disabled { opacity:.4; }
+  button:focus-visible { outline:3px solid #2f6fe0; outline-offset:2px; }
+  ol { padding-left:24px; } li + li { margin-top:8px; }
+  svg { display:block; width:100%; margin:20px 0; }
+  .aviso { border:2px solid var(--medio); border-radius:12px; padding:12px 14px; margin:16px 0; }
+  .consejos p { padding:14px 0; border-top:1px solid var(--linea); margin:0; }
+  table { width:100%; border-collapse:collapse; font-size:16px; }
+  th { text-align:right; font-weight:500; color:var(--gris); font-size:14px; line-height:1.2; vertical-align:bottom; }
+  th,td { padding:9px 0 9px 8px; border-bottom:1px solid var(--linea); } td { text-align:right; }
+  th:first-child,td:first-child { text-align:left; padding-left:0; }
+  .n2 { color:var(--mal); font-weight:700; } .n1 { color:var(--medio); font-weight:700; } .n0 { color:var(--bien); }
+  .tanda { display:flex; justify-content:space-between; align-items:center; border:0; border-top:1px solid var(--linea); border-radius:0; margin:0; padding:14px 0; text-align:left; font-weight:400; }
+  .tanda b { font-size:22px; }
+  #carrera { position:fixed; inset:0; background:#000; color:#fff; display:flex; flex-direction:column; justify-content:space-between; padding:40px 24px; text-align:center; touch-action:none; user-select:none; -webkit-user-select:none; }
+  #carrera .gris { color:#a9b0b2; }
+  #carrera button { color:#fff; border-color:#555; min-height:88px; background:linear-gradient(#a3201a,#a3201a) no-repeat 0/0 100%; }
+  #carrera button.apretado { background-size:100% 100%; transition:background-size 2s linear; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script src="motor.js"></script>
+<script>
+const app = document.getElementById('app');
+const RUIDO = 0.3; // s: diferencias menores a esto pueden ser error del GPS (ver test.js)
+const seg = (n, d = 1) => n.toFixed(d).replace('.', ',');
+const tiempo = s => s < 60 ? seg(s) : `${Math.floor(s / 60)}:${seg(s % 60).padStart(4, '0')}`;
+const nivel = x => x < RUIDO ? 0 : x < 2 * RUIDO ? 1 : 2;
+const fecha = t => new Date(t).toLocaleString('es-AR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const poner = html => { app.innerHTML = html; scrollTo(0, 0); };
+const clic = (id, f) => { const b = document.getElementById(id); if (b) b.onclick = f; };
+
+// ---------- Guardado (todo queda en este celular) ----------
+const leerPista = () => { const t = localStorage.getItem('pista'); return t ? Motor.textoAPista(t) : null; };
+const claves = () => Object.keys(localStorage).filter(k => k.startsWith('tanda:')).sort().reverse();
+function guardarTanda(ps) {
+  const t0 = ps[0].t, e = (x, m) => x == null ? -1 : Math.round(x * m);
+  localStorage.setItem('tanda:' + t0, JSON.stringify(ps.map(p => [p.t - t0, e(p.lat, 1e6), e(p.lon, 1e6), e(p.acc, 10), e(p.v, 100), e(p.rumbo, 1)])));
+}
+function leerTanda(k) {
+  const t0 = +k.slice(6), n = (x, m) => x === -1 ? null : x / m;
+  return JSON.parse(localStorage.getItem(k)).map(a => ({ t: t0 + a[0], lat: a[1] / 1e6, lon: a[2] / 1e6, acc: a[3] / 10, v: n(a[4], 100), rumbo: n(a[5], 1) }));
+}
+const mejorDe = vs => vs.length ? Math.min(...vs.map(v => v.dur)) : null;
+
+// ---------- GPS y pantalla prendida ----------
+let vigia = null, traba = null;
+async function prenderPantalla() { try { traba = await navigator.wakeLock.request('screen'); } catch { traba = null; } if (vigia == null) { traba?.release(); traba = null; } }
+function seguirGPS(alPunto, alError) {
+  if (!navigator.geolocation) { alError('Este navegador no tiene GPS. Abrí la página con Chrome.'); return; }
+  prenderPantalla();
+  vigia = navigator.geolocation.watchPosition(
+    ({ timestamp, coords: c }) => alPunto({ t: Math.round(timestamp), lat: c.latitude, lon: c.longitude, acc: c.accuracy, v: c.speed, rumbo: Number.isFinite(c.heading) ? c.heading : null }),
+    e => alError(e.code === 1 ? 'Falta el permiso de ubicación. Tocá el candado al lado de la dirección, entrá en Permisos y activá Ubicación.' : 'Todavía no hay señal de GPS. Fijate que la ubicación esté prendida y salí a cielo abierto.'),
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+}
+function pararGPS() { navigator.geolocation?.clearWatch(vigia); vigia = null; traba?.release(); traba = null; }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && vigia != null) prenderPantalla(); });
+
+// ---------- Dibujo de la pista ----------
+function dibujo(p, an) {
+  const xs = p.pts.map(q => q[0]), ys = p.pts.map(q => -q[1]), x0 = Math.min(...xs) - 14, y0 = Math.min(...ys) - 14;
+  const w = Math.max(...xs) + 14 - x0, h = Math.max(...ys) + 14 - y0, n = p.pts.length, u = w / 100;
+  const en = s => { const f = s / p.L * n, i = Math.floor(f), a = p.pts[i % n], b = p.pts[(i + 1) % n]; return [a[0] + (f - i) * (b[0] - a[0]), -(a[1] + (f - i) * (b[1] - a[1]))]; };
+  const linea = (s0, s1) => { const r = []; for (let s = s0; s < s1; s += 2) r.push(en(s)); r.push(en(s1)); return 'M' + r.map(q => q.map(v => v.toFixed(1)).join(' ')).join('L'); };
+  const color = ['var(--bien)', 'var(--medio)', 'var(--mal)'];
+  let s = `<svg viewBox="${x0} ${y0} ${w} ${h}" role="img" aria-label="Dibujo de la pista con las curvas numeradas" fill="none" stroke-linecap="round" stroke-linejoin="round">`;
+  const trs = an ? an.tramos.map(t => t.tipo === 'recta' ? t : { ...t, pierde: an.curvas[t.curva].pierde }) : Motor.tramos(p).map(t => ({ ...t, pierde: null }));
+  for (const t of trs) for (const [a, b] of t.partes)
+    s += `<path d="${linea(a, b)}" stroke="${t.pierde == null ? (t.tipo === 'recta' ? '#a9b0ab' : 'var(--tinta)') : color[nivel(t.pierde)]}" stroke-width="${u * (t.pierde == null ? 1.8 : 1.6 + nivel(t.pierde) * .8)}"/>`;
+  const a = en(0), b = en(3), d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / d * u * 3, ny = (b[0] - a[0]) / d * u * 3;
+  s += `<path d="M${a[0] - nx} ${a[1] - ny}L${a[0] + nx} ${a[1] + ny}" stroke="var(--tinta)" stroke-width="${u}"/>`;
+  p.curvas.forEach(([c, e], i) => { const [x, y] = en((c + e) / 2);
+    s += `<circle cx="${x}" cy="${y}" r="${u * 3.3}" fill="var(--fondo)" stroke="var(--tinta)" stroke-width="${u * .5}"/><text x="${x}" y="${y + u * 1.6}" font-size="${u * 4.5}" font-weight="700" text-anchor="middle" fill="var(--tinta)">${i + 1}</text>`; });
+  return s + '</svg>';
+}
+
+// ---------- Inicio ----------
+function inicio() {
+  const p = leerPista();
+  if (!p) {
+    poner(`<h1>Primero, enseñale la pista al celular</h1>
+      <p>Se hace una sola vez, caminando. Son unos 7 minutos.</p>
+      <ol style="margin-top:16px"><li>Parate en la línea de largada.</li><li>Caminá por el medio de la pista, <b>en el sentido en que corren</b>.</li><li>Tocá el botón donde empieza y donde termina cada curva.</li></ol>
+      <button class="ppal" id="marcar">Marcar la pista</button>
+      <p class="gris" style="margin-top:16px">¿Otro ya la marcó? Pedile que te pase el link de la pista y abrilo en este celular.</p>`);
+    clic('marcar', marcar); return;
+  }
+  const ts = claves().map(k => ({ k, vs: Motor.vueltas(p, leerTanda(k)).vueltas })), rec = mejorDe(ts.flatMap(t => t.vs));
+  poner(`${rec ? `<p class="gris">Tu mejor vuelta</p><p class="grande num">${tiempo(rec)}</p>` : '<h1>Todo listo para salir</h1>'}
+    ${dibujo(p)}
+    <button class="ppal" id="correr">Salir a la pista</button>
+    ${ts.length ? '<h2>Tus tandas</h2>' + ts.map((t, i) => { const m = mejorDe(t.vs);
+      return `<button class="tanda" data-i="${i}"><span>${fecha(+t.k.slice(6))}<br><span class="gris">${t.vs.length} ${t.vs.length === 1 ? 'vuelta' : 'vueltas'}${m && m === rec ? ', tu récord' : ''}</span></span><b class="num">${m ? tiempo(m) : 'sin tiempo'}</b></button>`; }).join('') : ''}
+    <h2>La pista</h2>
+    <p class="gris">${Math.round(p.L)} metros, ${p.curvas.length} ${p.curvas.length === 1 ? 'curva' : 'curvas'}</p>
+    <button id="pasar">Pasarle la pista a otro</button>
+    <button class="texto" id="marcar">Volver a marcarla</button>`);
+  app.querySelectorAll('.tanda').forEach(b => b.onclick = () => resultado(ts[b.dataset.i].k));
+  clic('correr', correr);
+  clic('marcar', marcar);
+  clic('pasar', async () => {
+    const url = location.href.split('#')[0] + '#p=' + localStorage.getItem('pista');
+    try { await navigator.share({ title: 'Pista de karting', url }); }
+    catch (e) { if (e.name !== 'AbortError') prompt('Copiá este link y mandalo:', url); }
+  });
+}
+
+// ---------- Marcar la pista ----------
+function marcar() {
+  let ps = [], marcas = [], abierta = null, andando = false, ultimo = null;
+  const salir = () => { pararGPS(); inicio(); };
+  poner(`<h1>Parate en la largada</h1><p id="gps">Buscando el GPS…</p>
+    <button class="ppal" id="ya" disabled>Estoy en la largada</button><button class="texto" id="volver">Volver</button>`);
+  const cartel = t => { const g = document.getElementById('gps'); if (g) g.textContent = t; };
+  seguirGPS(f => {
+    ultimo = f; if (andando) ps.push(f);
+    const ya = document.getElementById('ya'); if (ya) ya.disabled = f.acc > 12;
+    cartel(f.acc > 12 ? `El GPS todavía está flojo (error de ${Math.round(f.acc)} m). Esperá un poco.` : `GPS listo (error de ${Math.round(f.acc)} m).`);
+  }, cartel);
+  clic('volver', salir);
+  clic('ya', () => { andando = true; ps.push(ultimo); caminando(); });
+
+  function caminando() {
+    const n = marcas.length + 1;
+    poner(`<h1>${abierta ? `Estás en la curva ${n}` : 'Caminá por el medio de la pista'}</h1>
+      <p>${abierta ? 'Tocá cuando la pista se enderece.' : `Tocá donde empieza la curva ${n}.`}</p>
+      <button class="ppal ${abierta ? 'curva' : ''}" id="curva" style="min-height:180px">${abierta ? `Termina la curva ${n}` : `Empieza la curva ${n}`}</button>
+      <button id="fin" ${marcas.length || abierta ? '' : 'disabled'}>Llegué de nuevo a la largada</button>
+      <button class="texto" id="deshacer" ${marcas.length || abierta ? '' : 'disabled'}>Me equivoqué, borrar el último toque</button>
+      <p class="gris" id="gps"></p>`);
+    clic('curva', () => { navigator.vibrate?.(60); if (abierta) { marcas.push([abierta, ultimo.t]); abierta = null; } else abierta = ultimo.t; caminando(); });
+    clic('deshacer', () => { if (abierta) abierta = null; else abierta = marcas.pop()[0]; caminando(); });
+    clic('fin', () => {
+      if (!confirm('¿Diste toda la vuelta y estás en la largada?')) return;
+      if (abierta) marcas.push([abierta, ultimo.t]);
+      pararGPS();
+      try { localStorage.setItem('caminata', JSON.stringify({ ps, marcas })); } catch { /* sin lugar: sólo se pierde la copia para revisar */ }
+      let p; try { p = Motor.crearPista(ps, marcas); } catch (e) {
+        poner(`<h1>No salió</h1><p id="err"></p><button class="ppal" id="otra">Probar de nuevo</button><button id="datos">Mandar los datos de la caminata</button><button class="texto" id="volver">Volver</button>`);
+        document.getElementById('err').textContent = e.message; clic('otra', marcar); clic('datos', () => mandarDatos({})); clic('volver', inicio); return;
+      }
+      poner(`<h1>¿Se parece a tu pista?</h1>${dibujo(p)}<p>${Math.round(p.L)} metros, ${p.curvas.length} ${p.curvas.length === 1 ? 'curva' : 'curvas'}. La raya es la largada.</p>
+        <button class="ppal" id="si">Sí, guardar</button><button id="no">Marcarla de nuevo</button><button class="texto" id="volver">Volver sin guardar</button>`);
+      clic('si', () => { localStorage.setItem('pista', Motor.pistaATexto(p)); inicio(); }); clic('no', marcar); clic('volver', inicio);
+    });
+  }
+}
+
+// ---------- En la pista ----------
+function correr() {
+  const ps = []; let guardado = 0, error = '';
+  navigator.storage?.persist?.();
+  document.documentElement.requestFullscreen?.().catch(() => {});
+  poner(`<div id="carrera"><div><p style="font-size:26px;font-weight:700" id="estado" aria-live="polite">Buscando el GPS…</p>
+      <p class="gris" id="detalle" style="margin-top:12px"></p>
+      <p id="bateria" style="margin-top:16px;color:#ffb84d" hidden>La pantalla se puede apagar sola. Sacá el ahorro de batería y volvé a entrar.</p></div>
+    <p class="grande num" id="reloj">0:00</p>
+    <button id="parar">Mantené apretado para terminar</button></div>`);
+  const el = id => document.getElementById(id), arranque = Date.now();
+  const guardar = () => { if (!ps.length) return; try { guardarTanda(ps); guardado = Date.now(); error = ''; } catch { error = 'El celular no tiene más lugar: terminá y borrá tandas viejas.'; } };
+  const reloj = setInterval(() => { const s = Math.floor((Date.now() - arranque) / 1000); el('reloj').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; el('bateria').hidden = s < 2 || !!(traba && !traba.released); }, 500);
+  seguirGPS(f => {
+    ps.push(f);
+    const flojo = f.acc > 12;
+    el('estado').textContent = error || (flojo ? 'GPS flojo, esperá un poco' : 'Listo, guardá el celular y salí');
+    el('detalle').textContent = flojo ? `Error de ${Math.round(f.acc)} m` : 'Pantalla para afuera, en un bolsillo con cierre. No apagues la pantalla.';
+    if (Date.now() - guardado > 10000) guardar();
+  }, m => { if (!ps.length) { el('estado').textContent = 'Sin GPS'; el('detalle').textContent = m; } });
+  addEventListener('pagehide', guardar); document.addEventListener('visibilitychange', guardar);
+  const terminar = () => {
+    clearInterval(reloj); pararGPS(); guardar();
+    removeEventListener('pagehide', guardar); document.removeEventListener('visibilitychange', guardar);
+    if (document.fullscreenElement) document.exitFullscreen();
+    if (error) alert(error);
+    const k = ps.length && 'tanda:' + ps[0].t; k && localStorage.getItem(k) ? resultado(k) : inicio();
+  };
+  const b = el('parar'); let espera;
+  const apretar = () => { clearTimeout(espera); b.classList.add('apretado'); espera = setTimeout(terminar, 2000); };
+  const soltar = () => { clearTimeout(espera); b.classList.remove('apretado'); };
+  b.onpointerdown = apretar; b.onpointerup = b.onpointercancel = b.onpointerleave = b.onkeyup = soltar;
+  b.onkeydown = e => { if (!e.repeat && e.key === 'Enter') apretar(); };
+  el('carrera').oncontextmenu = e => e.preventDefault();
+}
+
+// ---------- Mandar los datos crudos, para revisar la precisión ----------
+async function mandarDatos(extra) {
+  const f = new File([JSON.stringify({ pista: localStorage.getItem('pista'), caminata: JSON.parse(localStorage.getItem('caminata')), ...extra })], `karting-${Date.now()}.txt`, { type: 'text/plain' });
+  try { if (navigator.canShare?.({ files: [f] })) return await navigator.share({ files: [f] }); } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+}
+
+// ---------- Resultado ----------
+function consejo(c, i) {
+  let t;
+  if (c.difSale > 1 && c.difEntra < -1) t = 'Cuando te sale bien, entrás más despacio y salís más rápido. Probá frenar un poco antes.';
+  else if (c.difSale > 1 && c.difEntra > 1) t = 'Cuando te sale bien, entrás y salís más rápido. Es posible que estés frenando de más.';
+  else if (c.difSale > 1) t = 'Cuando te sale bien, salís más rápido. Probá acelerar un poco antes.';
+  else if (c.difEntra > 1) t = 'Cuando te sale bien, entrás más rápido. Es posible que estés frenando de más.';
+  else t = 'Entrás y salís parecido siempre: la diferencia está en el medio de la curva.';
+  return `<p><b>Curva ${i + 1}: se te van ${seg(c.pierde)} s por vuelta.</b><br>${t}</p>`;
+}
+function resultado(k) {
+  const p = leerPista(), datos = leerTanda(k), { vueltas: vs, cortes } = Motor.vueltas(p, datos), an = Motor.analizar(p, vs), ok = vs.filter(v => !v.lenta), mejor = mejorDe(vs);
+  let h = `<button class="texto" id="volver" style="text-align:left;padding-left:0;margin:0">← Volver</button><p class="gris">${fecha(+k.slice(6))}</p>`;
+  if (cortes) h += `<p class="aviso">El GPS se cortó ${cortes} ${cortes === 1 ? 'vez' : 'veces'} y esas vueltas no cuentan. Casi siempre es porque se apagó la pantalla.</p>`;
+  if (!vs.length) h += '<h1>No hubo ninguna vuelta completa</h1><p>Hay que pasar dos veces por la largada, en el sentido en que se marcó la pista.</p>';
+  else {
+    h += `<p style="margin-top:12px">Mejor vuelta</p><p class="grande num">${tiempo(mejor)}</p><p class="gris num" style="margin-top:8px">Promedio ${tiempo(Motor.media(ok.map(v => v.dur)))} en ${ok.length} ${ok.length === 1 ? 'vuelta' : 'vueltas'}</p>`;
+    if (!an) h += `<p style="margin-top:20px">Con ${Motor.MINIMO} vueltas o más te digo en qué curva perdés tiempo.</p>`;
+    else {
+      const peores = an.curvas.map((c, i) => [c, i]).filter(([c]) => c.pierde >= RUIDO).sort((a, b) => b[0].pierde - a[0].pierde).slice(0, 3);
+      const n = (x, total) => `<td class="num n${nivel(total)}">${total < RUIDO ? 'bien' : seg(x) + ' s'}</td>`;
+      h += `${dibujo(p, an)}<p class="gris"><span class="n0">Verde</span>: parejo. <span class="n1">Naranja</span>: perdés algo. <span class="n2">Rojo</span>: perdés más.</p>
+        <h2>Dónde perdés tiempo</h2><div class="consejos">${peores.length ? peores.map(([c, i]) => consejo(c, i)).join('') : '<p>Venís muy parejo: no hay ninguna curva donde se note una pérdida clara.</p>'}</div>
+        <h2>Curva por curva</h2><table><thead><tr><th>Curva</th><th>Perdés al entrar</th><th>Perdés al salir</th><th>Entrás a km/h</th><th>Salís a km/h</th></tr></thead><tbody>${an.curvas.map((c, i) => {
+          const x = q => an.tramos.find(t => t.curva === i && t.tipo === q).pierde;
+          return `<tr><td><b>${i + 1}</b></td>${n(x('entrada'), c.pierde)}${n(x('salida'), c.pierde)}<td class="num">${Math.round(c.entra)}</td><td class="num">${Math.round(c.sale)}</td></tr>`; }).join('')}</tbody></table>
+        <p class="gris" style="margin-top:12px">Te compara con tus propias mejores pasadas de esta tanda. Menos de ${seg(RUIDO)} s no se marca, porque puede ser error del GPS.</p>`;
+    }
+    h += `<h2>Vuelta por vuelta</h2><table><tbody>${vs.map((v, i) => `<tr><td>${i + 1}</td><td class="num">${v.dur === mejor ? `<b>${tiempo(v.dur)}</b> la mejor` : tiempo(v.dur) + (v.lenta ? ' no cuenta, muy lenta' : '')}</td></tr>`).join('')}</tbody></table>`;
+  }
+  poner(h + '<button id="datos" style="margin-top:32px">Mandar los datos de esta tanda</button><button class="texto" id="borrar">Borrar esta tanda</button>');
+  clic('volver', inicio);
+  clic('borrar', () => { if (confirm('¿Borrar esta tanda? No se puede recuperar.')) { localStorage.removeItem(k); inicio(); } });
+  clic('datos', () => mandarDatos({ tanda: datos }));
+}
+
+// ---------- Arranque: ¿vino una pista en el link? ----------
+function abrirLink() {
+  if (!location.hash.startsWith('#p=')) return;
+  const txt = decodeURIComponent(location.hash.slice(3)); history.replaceState(null, '', location.pathname);
+  try { Motor.textoAPista(txt); } catch { alert('El link de la pista llegó cortado. Pedilo de nuevo.'); return; }
+  const ya = localStorage.getItem('pista');
+  if (!ya || ya === txt || confirm('Ya tenés una pista guardada. ¿Reemplazarla por la del link?')) localStorage.setItem('pista', txt);
+}
+addEventListener('hashchange', () => { if (vigia == null) { abrirLink(); inicio(); } });
+abrirLink(); inicio();
+</script>
+</body>
+</html>
